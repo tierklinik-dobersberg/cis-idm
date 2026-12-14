@@ -23,9 +23,17 @@ type Cache interface {
 	DeleteKey(ctx context.Context, key string) error
 }
 
+// sweepInterval is the minimum time between two sweeps of expired entries.
+const sweepInterval = time.Minute
+
 func NewInMemoryCache() Cache {
+	return newInMemoryCache(time.Now)
+}
+
+func newInMemoryCache(now func() time.Time) *inMemoryCache {
 	return &inMemoryCache{
 		keys: make(map[string]cacheEntry),
+		now:  now,
 	}
 }
 
@@ -34,10 +42,39 @@ type cacheEntry struct {
 	expires time.Time
 }
 
+func (e cacheEntry) expired(now time.Time) bool {
+	return !e.expires.IsZero() && now.After(e.expires)
+}
+
 type inMemoryCache struct {
 	l sync.RWMutex
 
 	keys map[string]cacheEntry
+
+	// now returns the current time and may be replaced in tests.
+	now func() time.Time
+
+	// lastSweep is the last time expired entries have been removed.
+	lastSweep time.Time
+}
+
+// sweepLocked removes all expired entries, at most once per sweepInterval.
+// Expired entries are otherwise only removed when they are accessed using
+// GetAndDeleteKey so keys that are never read again would be kept forever.
+//
+// The caller must hold the write lock.
+func (c *inMemoryCache) sweepLocked(now time.Time) {
+	if now.Sub(c.lastSweep) < sweepInterval {
+		return
+	}
+
+	c.lastSweep = now
+
+	for key, entry := range c.keys {
+		if entry.expired(now) {
+			delete(c.keys, key)
+		}
+	}
 }
 
 func (c *inMemoryCache) PutKey(ctx context.Context, key string, value any) error {
@@ -48,6 +85,9 @@ func (c *inMemoryCache) PutKeyTTL(_ context.Context, key string, value any, ttl 
 	c.l.Lock()
 	defer c.l.Unlock()
 
+	now := c.now()
+	c.sweepLocked(now)
+
 	blob, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -55,7 +95,7 @@ func (c *inMemoryCache) PutKeyTTL(_ context.Context, key string, value any, ttl 
 
 	var expires time.Time
 	if ttl > 0 {
-		expires = time.Now().Add(ttl)
+		expires = now.Add(ttl)
 	}
 
 	c.keys[key] = cacheEntry{
@@ -75,7 +115,7 @@ func (c *inMemoryCache) GetKey(_ context.Context, key string, receiver any) erro
 		return ErrKeyNotFound
 	}
 
-	if !val.expires.IsZero() && time.Now().After(val.expires) {
+	if val.expired(c.now()) {
 		return ErrKeyExpired
 	}
 
@@ -97,7 +137,7 @@ func (c *inMemoryCache) GetAndDeleteKey(_ context.Context, key string, receiver 
 
 	delete(c.keys, key)
 
-	if !val.expires.IsZero() && time.Now().After(val.expires) {
+	if val.expired(c.now()) {
 		return ErrKeyExpired
 	}
 
