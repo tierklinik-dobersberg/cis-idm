@@ -1,0 +1,130 @@
+<div class="flex flex-col items-stretch w-screen max-w-2xl gap-4" *ngIf="profile | async as profile">
+  <div class="w-full tkd-card">
+    <header class="flex !flex-row w-full items-center">
+      <a routerLink="/security">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+          stroke="currentColor" class="w-6 h-6">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+        </svg>
+      </a>
+
+      <h1 class="flex-grow">{{ 'apiTokens.title' | translateAsync }}</h1>
+    </header>
+
+    <content>
+      <section>
+        <span>{{ 'apiTokens.description' | translateAsync }}</span>
+      </section>
+
+      <!-- The new token, only shown once -->
+      <section *ngIf="createdToken" class="flex flex-col gap-2 p-2 border border-yellow-500 rounded">
+        <span class="font-semibold">{{ 'apiTokens.created.title' | translateAsync }}</span>
+        <span class="text-sm">{{ 'apiTokens.created.hint' | translateAsync }}</span>
+
+        <input readonly class="w-full font-mono tkd-input" [value]="createdToken" (focus)="$any($event.target).select()">
+
+        <div class="flex flex-row gap-2">
+          <button type="button" tkd-button="secondary" (click)="copyCreatedToken()">
+            {{ (copied ? 'apiTokens.created.copied' : 'apiTokens.created.copy') | translateAsync }}
+          </button>
+          <button type="button" tkd-button="secondary" (click)="dismissCreatedToken()">
+            {{ 'apiTokens.created.done' | translateAsync }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Create a new token -->
+      <section>
+        <h2>{{ 'apiTokens.create.title' | translateAsync }}</h2>
+
+        <form #form="ngForm" class="flex flex-col gap-4" (ngSubmit)="createToken(form)">
+          <div class="flex flex-col gap-0.5 items-start">
+            <span class="text-xs uppercase">{{ 'apiTokens.create.description' | translateAsync }} *</span>
+            <input type="text" required name="description" [(ngModel)]="description" class="w-full tkd-input"
+              autocomplete="off">
+          </div>
+
+          <div class="flex flex-col gap-0.5 items-start">
+            <span class="text-xs uppercase">{{ 'apiTokens.create.expiry' | translateAsync }}</span>
+            <select name="expiry" [(ngModel)]="expiryDays" class="w-full tkd-input">
+              <option *ngFor="let days of expiryOptions" [ngValue]="days">
+                <ng-container *ngIf="days > 0; else noExpiry">
+                  {{ 'apiTokens.create.expiresInDays' | translateAsync:{days: days} }}
+                </ng-container>
+                <ng-template #noExpiry>{{ 'apiTokens.create.noExpiry' | translateAsync }}</ng-template>
+              </option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1 items-start" *ngIf="profile.roles.length">
+            <span class="text-xs uppercase">{{ 'apiTokens.create.roles' | translateAsync }}</span>
+            <span class="text-xs">{{ 'apiTokens.create.rolesHint' | translateAsync }}</span>
+
+            <label *ngFor="let role of profile.roles; trackBy: trackRole" class="flex flex-row items-center gap-2 text-sm">
+              <input type="checkbox" [checked]="selectedRoles.has(role.id)"
+                (change)="toggleRole(role.id, $any($event.target).checked)">
+              {{ role.name }}
+            </label>
+          </div>
+
+          <button [disabled]="form.invalid || creating" class="w-full tkd-btn" type="submit">
+            {{ 'apiTokens.create.button' | translateAsync }}
+          </button>
+        </form>
+      </section>
+
+      <!-- Existing tokens -->
+      <section>
+        <h2>{{ 'apiTokens.list.title' | translateAsync }}</h2>
+
+        <span *ngIf="!loading && !tokens.length">{{ 'apiTokens.list.empty' | translateAsync }}</span>
+
+        <ul class="flex flex-col gap-4">
+          <li *ngFor="let token of tokens; trackBy: trackToken"
+            class="flex flex-row items-center gap-4 p-2 rounded hover:bg-gray-100 dark:hover:bg-slate-600">
+
+            <div class="flex flex-col flex-grow text-sm">
+              <span class="font-semibold">{{ token.description }}</span>
+              <span class="font-mono text-xs">{{ token.redactedToken }}…</span>
+              <span class="text-xs">
+                {{ 'apiTokens.list.createdAt' | translateAsync }}: {{ token.createdAt?.toDate() | date:'dd.MM.yyyy, HH:mm' }}
+                |
+                <ng-container *ngIf="token.expires; else neverExpires">
+                  <span [class.text-red-500]="isExpired(token)">
+                    {{ (isExpired(token) ? 'apiTokens.list.expired' : 'apiTokens.list.expires') | translateAsync }}:
+                    {{ token.expires.toDate() | date:'dd.MM.yyyy, HH:mm' }}
+                  </span>
+                </ng-container>
+                <ng-template #neverExpires>{{ 'apiTokens.list.neverExpires' | translateAsync }}</ng-template>
+              </span>
+            </div>
+
+            <ng-container *ngIf="confirmRevokeId === token.id; else revokeButton">
+              <button type="button" tkd-button="secondary" (click)="revokeToken(token.id)">
+                {{ 'apiTokens.list.confirmRevoke' | translateAsync }}
+              </button>
+              <button type="button" tkd-button="secondary" (click)="confirmRevokeId = null">
+                {{ 'common.cancel' | translateAsync }}
+              </button>
+            </ng-container>
+
+            <ng-template #revokeButton>
+              <button type="button" tkd-button="secondary" (click)="confirmRevokeId = token.id">
+                {{ 'apiTokens.list.revoke' | translateAsync }}
+              </button>
+            </ng-template>
+          </li>
+        </ul>
+      </section>
+
+      <section *ngIf="errMsg" class="flex !flex-row gap-4 !items-center">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"
+          class="w-8 h-8 text-red-500 dark:text-red-300">
+          <path stroke-linecap="round" stroke-linejoin="round"
+            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+        </svg>
+        <span class="text-red-500 dark:text-red-300">{{ errMsg }}</span>
+      </section>
+    </content>
+  </div>
+</div>

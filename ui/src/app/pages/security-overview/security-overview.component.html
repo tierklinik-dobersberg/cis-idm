@@ -15,6 +15,7 @@
         <button tkd-button="secondary" *ngIf="hasPublicKeyCreds" [disabled]="!registrationOptions" (click)="registerWebAuthN()">Neues Gerät / Passkey
           registrieren</button>
         <button tkd-button="secondary" routerLink="/profile/change-password">Passwort ändern</button>
+        <button tkd-button="secondary" routerLink="/security/api-tokens">API Tokens verwalten</button>
         <button tkd-button="secondary" *ngIf="profile.totpEnabled" (click)="disableTotp()">TOTP 2FA
           Deaktivieren</button>
         <button tkd-button="secondary" *ngIf="!profile.totpEnabled" (click)="enableTotp()">TOTP 2FA Aktivieren</button>

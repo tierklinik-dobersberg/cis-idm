@@ -144,9 +144,42 @@
     "createPasskey": "Passkey erstellen"
   },
 
+  "apiTokens": {
+    "title": "API Tokens",
+    "description": "Mit API Tokens können Programme und Skripte in deinem Namen auf die Schnittstellen zugreifen. Behandle sie wie ein Passwort und widerrufe Tokens, die du nicht mehr benötigst.",
+    "created": {
+      "title": "Dein neuer API Token",
+      "hint": "Kopiere den Token jetzt. Er wird nur dieses eine Mal angezeigt.",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "done": "Fertig"
+    },
+    "create": {
+      "title": "Neuen Token erstellen",
+      "description": "Beschreibung",
+      "expiry": "Gültigkeit",
+      "expiresInDays": "{{ days }} Tage",
+      "noExpiry": "Kein Ablaufdatum",
+      "roles": "Rollen",
+      "rolesHint": "Ohne Auswahl erhält der Token alle deine Rollen. Rollen, die dir später entzogen werden, verliert auch der Token.",
+      "button": "Token erstellen"
+    },
+    "list": {
+      "title": "Deine API Tokens",
+      "empty": "Keine API Tokens vorhanden.",
+      "createdAt": "Erstellt",
+      "expires": "Läuft ab",
+      "expired": "Abgelaufen",
+      "neverExpires": "Kein Ablaufdatum",
+      "revoke": "Widerrufen",
+      "confirmRevoke": "Wirklich widerrufen"
+    }
+  },
+
   "common": {
     "save": "Speichern",
     "delete": "Löschen",
+    "cancel": "Abbrechen",
     "requiredFields": "Felder müssen ausgefüllt werden."
   }
 }

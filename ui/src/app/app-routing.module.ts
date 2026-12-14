@@ -137,6 +137,14 @@ const routes: Routes = [
       ),
   },
   {
+    path: 'security/api-tokens',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./pages/api-tokens/api-tokens.component').then(
+        (m) => m.ApiTokensComponent
+      ),
+  },
+  {
     path: 'profile/edit-avatar',
     canActivate: [authGuard],
     loadComponent: () =>
