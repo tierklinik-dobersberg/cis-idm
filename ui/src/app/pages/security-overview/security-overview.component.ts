@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, TrackByFunction, inject } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, OnInit, TrackByFunction, inject } from '@angular/core';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ConnectError } from '@bufbuild/connect';
@@ -56,6 +56,16 @@ export class SecurityOverviewComponent implements OnInit {
    */
   registrationOptions: PublicKeyCredentialCreationOptionsJSON | null = null;
 
+  /** Refreshes registrationOptions before the server-side session expires. */
+  private registrationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Whether a registration is in progress, the session must not be replaced meanwhile. */
+  private registering = false;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.clearRegistrationRefresh());
+  }
+
   async ngOnInit() {
     await this.loadDevices();
     await this.prepareWebAuthnRegistration();
@@ -63,6 +73,7 @@ export class SecurityOverviewComponent implements OnInit {
 
   private async prepareWebAuthnRegistration() {
     this.registrationOptions = null;
+    this.clearRegistrationRefresh();
 
     if (!this.hasPublicKeyCreds) {
       return;
@@ -71,11 +82,37 @@ export class SecurityOverviewComponent implements OnInit {
     try {
       const response: any = await firstValueFrom(this.httpClient.post('/webauthn/registration/begin', {}));
       this.registrationOptions = response.publicKey;
+
+      // refresh a minute before the server-side session expires.
+      this.scheduleRegistrationRefresh(Math.max((response.publicKey?.timeout || 300_000) - 60_000, 30_000));
     } catch (err) {
       console.error('failed to prepare webauthn registration', err);
     }
 
     this.cdr.markForCheck();
+  }
+
+  private scheduleRegistrationRefresh(delay: number) {
+    this.clearRegistrationRefresh();
+
+    this.registrationRefreshTimer = setTimeout(() => {
+      this.registrationRefreshTimer = null;
+
+      // don't replace the session while it's in use, check again later.
+      if (this.registering) {
+        this.scheduleRegistrationRefresh(30_000);
+        return;
+      }
+
+      this.prepareWebAuthnRegistration();
+    }, delay);
+  }
+
+  private clearRegistrationRefresh() {
+    if (this.registrationRefreshTimer !== null) {
+      clearTimeout(this.registrationRefreshTimer);
+      this.registrationRefreshTimer = null;
+    }
   }
 
   async loadDevices() {
@@ -193,6 +230,7 @@ export class SecurityOverviewComponent implements OnInit {
     }
 
     this.registrationOptions = null;
+    this.registering = true;
     this.errMsg = null;
 
     try {
@@ -208,6 +246,8 @@ export class SecurityOverviewComponent implements OnInit {
         ? err.error
         : (err?.message || String(err));
     }
+
+    this.registering = false;
 
     // registration options can only be used once.
     await this.prepareWebAuthnRegistration();

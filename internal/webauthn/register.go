@@ -141,7 +141,7 @@ func (svc *Service) BeginRegistrationHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err := svc.Cache.PutKeyTTL(ctx, sessionID.String(), session, time.Until(session.Expires)); err != nil {
+	if err := svc.Cache.PutKeyTTL(ctx, sessionID.String(), session, sessionTTL(session)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 
 		return
@@ -153,6 +153,7 @@ func (svc *Service) BeginRegistrationHandler(w http.ResponseWriter, r *http.Requ
 		Secure:   *svc.Config.Server.SecureCookie,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
+		Expires:  time.Now().Add(sessionTTL(session)),
 		Path:     "/",
 	})
 

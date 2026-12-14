@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	gowebauthn "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/require"
@@ -44,9 +45,10 @@ func TestBeginLoginHandlerUserLookup(t *testing.T) {
 	require.NoError(t, ds.AddWebauthnCred(ctx, repo.AddWebauthnCredParams{ID: "cred-1", UserID: "user-1", Cred: string(cred)}))
 
 	secure := false
+	sessionCache := cache.NewInMemoryCache()
 	handler, err := New(&app.Providers{
 		Datastore: ds,
-		Cache:     cache.NewInMemoryCache(),
+		Cache:     sessionCache,
 		Config: config.Config{
 			Server:        &config.Server{Domain: "example.com", SecureCookie: &secure},
 			UserInterface: &config.UserInterface{SiteName: "Example", PublicURL: "https://account.example.com"},
@@ -65,4 +67,28 @@ func TestBeginLoginHandlerUserLookup(t *testing.T) {
 	require.Equal(t, http.StatusPreconditionFailed, status("unverified@example.com"))
 	require.Equal(t, http.StatusNotFound, status("unknown"))
 	require.Equal(t, http.StatusNotFound, status("unknown@example.com"))
+
+	t.Run("sessions expire", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/login/begin/alice", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+
+		// the browser is told about the timeout
+		var options struct {
+			PublicKey struct {
+				Timeout int `json:"timeout"`
+			} `json:"publicKey"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &options))
+		require.Equal(t, int(loginTimeout.Milliseconds()), options.PublicKey.Timeout)
+
+		// the cookie and the stored session expire
+		cookies := rec.Result().Cookies()
+		require.Len(t, cookies, 1)
+		require.WithinDuration(t, time.Now().Add(loginTimeout), cookies[0].Expires, 5*time.Second)
+
+		var session gowebauthn.SessionData
+		require.NoError(t, sessionCache.GetKey(ctx, cookies[0].Value, &session))
+		require.WithinDuration(t, time.Now().Add(loginTimeout), session.Expires, 5*time.Second)
+	})
 }

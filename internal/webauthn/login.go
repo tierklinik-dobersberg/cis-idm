@@ -81,7 +81,7 @@ func (svc *Service) BeginLoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := svc.Cache.PutKeyTTL(ctx, sessionID.String(), session, time.Until(session.Expires)); err != nil {
+	if err := svc.Cache.PutKeyTTL(ctx, sessionID.String(), session, sessionTTL(session)); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 
 		return
@@ -93,7 +93,7 @@ func (svc *Service) BeginLoginHandler(w http.ResponseWriter, r *http.Request) {
 		Secure:   *svc.Config.Server.SecureCookie,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(time.Minute * 5),
+		Expires:  time.Now().Add(sessionTTL(session)),
 		Path:     "/",
 	})
 

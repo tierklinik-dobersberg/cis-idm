@@ -122,12 +122,24 @@ export class LoginComponent implements OnInit {
 
   private initialized = false;
 
+  /** Refreshes webauthnOptions before the server-side session expires. */
+  private webauthnRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Whether a WebAuthn login is in progress (the passkey prompt is open or the
+   * response is being verified). Options must not be refreshed meanwhile since
+   * that would replace the server session in use.
+   */
+  private webauthnBusy = false;
+
   trackLoggedInUsers: TrackByFunction<LoggedInUser> = (_, user) => user.id;
 
   private state = '';
   selectedUser: LoggedInUser | null = null;
 
   async ngOnInit() {
+    this.destroyRef.onDestroy(() => this.clearWebAuthnRefresh());
+
     this.currentRoute.queryParamMap
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(params => {
@@ -204,6 +216,7 @@ export class LoginComponent implements OnInit {
     this.webauthnOptionsKey = key;
     this.webauthnOptions = null;
     this.passkeyLoginReady = false;
+    this.clearWebAuthnRefresh();
 
     this.webauthnPrepareQueue = this.webauthnPrepareQueue.then(async () => {
       // skip if superseded while waiting for a previous request.
@@ -232,20 +245,60 @@ export class LoginComponent implements OnInit {
       this.passkeyLoginReady = key !== '';
       this.cdr.markForCheck();
 
+      // refresh a minute before the server-side session expires.
+      this.scheduleWebAuthnRefresh(Math.max((options.timeout || 300_000) - 60_000, 30_000));
+
       if (this.autofillSupported) {
         this.performWebAuthnLogin(options, true);
       }
     });
   }
 
+  /**
+   * The server session of prepared options expires after options.timeout, so
+   * new options are fetched before that. A pending autofill request is
+   * replaced with the new options.
+   */
+  private scheduleWebAuthnRefresh(delay: number) {
+    this.clearWebAuthnRefresh();
+
+    this.webauthnRefreshTimer = setTimeout(() => {
+      this.webauthnRefreshTimer = null;
+
+      // don't replace the session while it's in use, check again later.
+      if (this.webauthnBusy) {
+        this.scheduleWebAuthnRefresh(30_000);
+        return;
+      }
+
+      this.webauthnOptionsKey = null;
+      this.prepareWebAuthnLogin();
+    }, delay);
+  }
+
+  private clearWebAuthnRefresh() {
+    if (this.webauthnRefreshTimer !== null) {
+      clearTimeout(this.webauthnRefreshTimer);
+      this.webauthnRefreshTimer = null;
+    }
+  }
+
   private async performWebAuthnLogin(options: PublicKeyCredentialRequestOptionsJSON, useBrowserAutofill: boolean) {
     let finished = false;
+
+    // A pending autofill request does not count as busy, it's replaced on refresh.
+    let setBusy = !useBrowserAutofill;
+    if (setBusy) {
+      this.webauthnBusy = true;
+    }
 
     try {
       const creds = await startAuthentication(options, useBrowserAutofill);
 
       // The server session is consumed by the finish request.
       finished = true;
+      setBusy = true;
+      this.webauthnBusy = true;
 
       const result = await firstValueFrom(this.http.post<any>('/webauthn/login/finish', creds, {
         withCredentials: true,
@@ -256,6 +309,10 @@ export class LoginComponent implements OnInit {
 
       await this.onLoginSuccess(result.redirectTo, true);
     } catch (err: any) {
+      if (setBusy) {
+        this.webauthnBusy = false;
+      }
+
       // Each new WebAuthn request aborts the pending one (e.g. autofill is
       // aborted when the button is used). That's expected.
       if (err?.name === 'AbortError') {
