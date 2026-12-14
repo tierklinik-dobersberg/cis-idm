@@ -14,7 +14,6 @@ import (
 	"github.com/hashicorp/go-multierror"
 	"github.com/mennanov/fmutils"
 	"github.com/pquerna/otp/totp"
-	"github.com/sirupsen/logrus"
 	idmv1 "github.com/tierklinik-dobersberg/apis/gen/go/tkd/idm/v1"
 	"github.com/tierklinik-dobersberg/apis/gen/go/tkd/idm/v1/idmv1connect"
 	"github.com/tierklinik-dobersberg/apis/pkg/log"
@@ -80,7 +79,7 @@ func (svc *AuthService) Login(ctx context.Context, req *connect.Request[idmv1.Lo
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid payload for password auth type"))
 		}
 
-		logrus.Infof("authentication request for user %s", passwordAuth.GetUsername())
+		log.L(ctx).Info("authentication request", "username", passwordAuth.GetUsername())
 
 		var err error
 		user, err = svc.Datastore.GetUserByName(ctx, passwordAuth.GetUsername())

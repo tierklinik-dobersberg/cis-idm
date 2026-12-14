@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/sirupsen/logrus"
+	"github.com/tierklinik-dobersberg/apis/pkg/log"
 )
 
 func NewConfigHandler(cfg Config) http.Handler {
@@ -34,7 +34,7 @@ func NewConfigHandler(cfg Config) http.Handler {
 		}
 
 		if _, err := io.Copy(w, bytes.NewReader(buf.Bytes())); err != nil {
-			logrus.WithError(err).Errorf("failed to send config response to client")
+			log.L(r.Context()).Error("failed to send config response to client", "error", err)
 		}
 	})
 }

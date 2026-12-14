@@ -142,12 +142,16 @@ func (svc *Service) sendWebPushNotification(
 		if res.StatusCode < 200 || res.StatusCode > 299 {
 			if res.StatusCode == http.StatusGone {
 				// this subscription has been removed/expired so remove it from the db
+				// keep the request logger but do not get cancelled together with
+				// the request.
+				bgCtx := context.WithoutCancel(ctx)
+
 				go func(sub repo.WebpushSubscription) {
-					rows, err := svc.Datastore.DeleteWebPushSubscriptionByID(context.Background(), sub.ID)
+					rows, err := svc.Datastore.DeleteWebPushSubscriptionByID(bgCtx, sub.ID)
 					if err != nil {
-						log.L(context.Background()).Error("failed to delete expired web-push subscription", "userId", sub.ID, "error", err)
+						log.L(bgCtx).Error("failed to delete expired web-push subscription", "subscriptionId", sub.ID, "userId", userID, "error", err)
 					} else if rows == 0 {
-						log.L(context.Background()).Error("failed to delete expired web-push subscription", "userId", sub.ID, "error", "not found")
+						log.L(bgCtx).Error("failed to delete expired web-push subscription", "subscriptionId", sub.ID, "userId", userID, "error", "not found")
 					}
 				}(sub)
 			} else {

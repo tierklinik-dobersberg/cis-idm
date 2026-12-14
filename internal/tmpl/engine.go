@@ -16,7 +16,6 @@ import (
 
 	"github.com/Masterminds/sprig/v3"
 	"github.com/ory/mail"
-	"github.com/sirupsen/logrus"
 	idmv1 "github.com/tierklinik-dobersberg/apis/gen/go/tkd/idm/v1"
 	"github.com/tierklinik-dobersberg/apis/pkg/overlayfs"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/common"
@@ -221,7 +220,7 @@ func PrepareFunctionMap(q *repo.Queries) map[string]any {
 func attachUserAvatar(m *mail.Message, avatarURL string, userID string) {
 	ext, avatar, ct, err := getUserAvatar(avatarURL)
 	if err != nil {
-		logrus.Errorf("failed to get sender avatar as dataurl: %s", err)
+		slog.Error("failed to get sender avatar as dataurl", "userId", userID, "error", err)
 
 		return
 	}

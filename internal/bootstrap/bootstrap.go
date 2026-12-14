@@ -97,7 +97,7 @@ func bootstrapRole(ctx context.Context, ds *repo.Queries, role config.Role) erro
 			return fmt.Errorf("failed to assign permission %q", perm)
 		}
 	}
-	log.L(ctx).Debug("bootstrap: successfully created or  updated system role", "id", role.ID, "name", role.Name, "permissions", role.Permissions)
+	log.L(ctx).Debug("bootstrap: successfully created or updated system role", "id", role.ID, "name", role.Name, "permissions", role.Permissions)
 
 	return nil
 }

@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/bufbuild/protovalidate-go"
-	"github.com/sirupsen/logrus"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery/consuldiscover"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery/wellknown"
@@ -17,6 +17,7 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/cache"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/common"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/config"
+	"github.com/tierklinik-dobersberg/cis-idm/internal/logging"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/mailer"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/policy"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/repo"
@@ -28,6 +29,14 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// fatal logs msg using the default logger and exits. cancel is called
+	// explicitly since os.Exit does not run deferred functions.
+	fatal := func(msg string, args ...any) {
+		slog.Error(msg, args...)
+		cancel()
+		os.Exit(1)
+	}
+
 	configFilePath := "/etc/cisidm/config.hcl"
 
 	if path := os.Getenv("CONFIG_FILE"); path != "" {
@@ -37,52 +46,49 @@ func main() {
 	// get configuration from environment
 	cfg, err := config.LoadFile(configFilePath)
 	if err != nil {
-		logrus.Fatalf("failed to parse config file %s: %s", configFilePath, err)
+		fatal("failed to parse config file", "path", configFilePath, "error", err)
 	}
-	logrus.Infof("sucessfully loaded configuration")
 
-	if cfg.LogLevel != "" {
-		logrus.Infof("switching log level to %q", cfg.LogLevel)
-
-		lvl, err := logrus.ParseLevel(cfg.LogLevel)
-		if err != nil {
-			logrus.Fatalf("failed to parse log level %q: %w", cfg.LogLevel, err)
-		}
-
-		logrus.SetLevel(lvl)
+	level, err := logging.ParseLevel(cfg.LogLevel)
+	if err != nil {
+		fatal("failed to parse log level", "error", err)
 	}
+
+	// Configure the logger and make sure it's used everywhere: as the slog
+	// default and attached to the root context so log.L(ctx) picks it up.
+	logger := logging.New(os.Stderr, level)
+	slog.SetDefault(logger)
+	ctx = log.WithLogger(ctx, logger)
+
+	logger.Info("successfully loaded configuration", "path", configFilePath, "logLevel", level.String())
 
 	// prepare all application providers.
 	providers, err := setupAppProviders(ctx, *cfg)
 	if err != nil {
-		logrus.Fatal(err.Error())
+		fatal("failed to setup application providers", "error", err)
 	}
 
 	// bootstrap the application by creating required roles.
 	if err := bootstrap.Bootstrap(ctx, providers.Config, providers.Datastore); err != nil {
-		cancel()
-
-		logrus.Fatalf("failed to bootstrap: %s", err)
+		fatal("failed to bootstrap", "error", err)
 	}
 
 	// Register at service catalog
 	catalog, err := consuldiscover.NewFromEnv()
 	if err != nil {
-		cancel()
-
-		logrus.Fatalf("failed to get service catalog client: %s", err)
+		fatal("failed to get service catalog client", "error", err)
 	}
 
 	if err := discovery.Register(ctx, catalog, &discovery.ServiceInstance{
 		Name:    string(wellknown.IdmV1ServiceScope),
 		Address: cfg.Server.AdminListenAddr,
 	}); err != nil {
-		logrus.Errorf("failed to register service at catalog: %s", err)
+		logger.Error("failed to register service at catalog", "error", err)
 	}
 
 	// finally, start of the HTTP/2 servers...
-	if err := startServer(providers); err != nil {
-		logrus.Fatalf("failed to start server: %s", err)
+	if err := startServer(ctx, providers); err != nil {
+		fatal("failed to start server", "error", err)
 	}
 }
 
@@ -102,7 +108,7 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 		return nil, fmt.Errorf("failed to migrate database: %w", err)
 	}
 
-	logrus.Infof("successfully migrated database")
+	log.L(ctx).Info("successfully migrated database")
 
 	// Prepare the template engine used for notification templates.
 	tmplEngine, err := tmpl.New(datastore)

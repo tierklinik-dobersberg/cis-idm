@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -381,7 +382,7 @@ func setupAdminServer(providers *app.Providers) (*http.Server, error) {
 	)
 }
 
-func startServer(providers *app.Providers) error {
+func startServer(ctx context.Context, providers *app.Providers) error {
 	publicServer, err := setupPublicServer(providers)
 	if err != nil {
 		return fmt.Errorf("failed to create public server: %w", err)
@@ -392,5 +393,11 @@ func startServer(providers *app.Providers) error {
 		return fmt.Errorf("failed to create admin server: %w", err)
 	}
 
-	return server.Serve(context.Background(), publicServer, adminServer)
+	// Derive all request contexts from ctx so log.L(r.Context()) uses the
+	// configured logger (and thus the configured log level).
+	baseContext := func(net.Listener) context.Context { return ctx }
+	publicServer.BaseContext = baseContext
+	adminServer.BaseContext = baseContext
+
+	return server.Serve(ctx, publicServer, adminServer)
 }
