@@ -192,7 +192,10 @@ func NewJWTMiddleware(cfg config.Config, repo *repo.Queries, next http.Handler, 
 		// try to authenticate the request
 		claims, err := AuthenticateRequest(cfg, repo, r)
 
-		if err != nil {
+		// A missing token is expected for anonymous requests and for all
+		// requests on the admin listener, so don't report it as an error. It's
+		// still logged at debug level below.
+		if err != nil && !errors.Is(err, ErrNoToken) {
 			l.Error("failed to authenticate request", "error", err)
 		}
 
