@@ -5,8 +5,9 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ConnectError } from '@bufbuild/connect';
 import { startRegistration } from '@simplewebauthn/browser';
+import { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/typescript-types';
 import { EnrollTOTPResponseStep1, RegisteredPasskey } from '@tierklinik-dobersberg/apis';
-import { firstValueFrom, from, switchMap } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { SELF_SERVICE } from 'src/app/clients';
 import { TkdButtonDirective } from 'src/app/components/button';
 import { SecurityCodeComponent } from 'src/app/shared/security-code/security-code.component';
@@ -45,8 +46,36 @@ export class SecurityOverviewComponent implements OnInit {
 
   trackPassKey: TrackByFunction<RegisteredPasskey> = (_, key) => key.id;
 
+  /**
+   * WebAuthn registration options requested in advance.
+   *
+   * Safari (and thus every browser on iOS) only allows WebAuthn requests in
+   * direct response to a user gesture. Fetching the options from the server
+   * after the user clicked the button may lose that gesture, so the options
+   * are fetched in advance and the button calls WebAuthn directly.
+   */
+  registrationOptions: PublicKeyCredentialCreationOptionsJSON | null = null;
+
   async ngOnInit() {
     await this.loadDevices();
+    await this.prepareWebAuthnRegistration();
+  }
+
+  private async prepareWebAuthnRegistration() {
+    this.registrationOptions = null;
+
+    if (!this.hasPublicKeyCreds) {
+      return;
+    }
+
+    try {
+      const response: any = await firstValueFrom(this.httpClient.post('/webauthn/registration/begin', {}));
+      this.registrationOptions = response.publicKey;
+    } catch (err) {
+      console.error('failed to prepare webauthn registration', err);
+    }
+
+    this.cdr.markForCheck();
   }
 
   async loadDevices() {
@@ -157,18 +186,30 @@ export class SecurityOverviewComponent implements OnInit {
   }
 
   async registerWebAuthN() {
-    const profile = await firstValueFrom(this.profile$);
-    this.httpClient.post<any>('/webauthn/registration/begin', {})
-      .pipe(
-        switchMap((credentialCreationOptions: any) => {
-          return from(startRegistration(credentialCreationOptions.publicKey!))
-        }),
-        switchMap(credential => {
-          return this.httpClient.post(`/webauthn/registration/finish`, credential)
-        }),
-      )
-      .subscribe(response => {
-        this.loadDevices();
-      })
+    // Must call WebAuthn synchronously from the click handler, see registrationOptions.
+    const options = this.registrationOptions;
+    if (!options) {
+      return;
+    }
+
+    this.registrationOptions = null;
+    this.errMsg = null;
+
+    try {
+      const credential = await startRegistration(options);
+
+      await firstValueFrom(this.httpClient.post(`/webauthn/registration/finish`, credential));
+      await this.loadDevices();
+    } catch (err: any) {
+      console.error(err);
+
+      // HttpErrorResponse carries the plain-text error of the server in err.error
+      this.errMsg = typeof err?.error === 'string' && err.error
+        ? err.error
+        : (err?.message || String(err));
+    }
+
+    // registration options can only be used once.
+    await this.prepareWebAuthnRegistration();
   }
 }

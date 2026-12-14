@@ -7,8 +7,9 @@ import { ActivatedRoute, Router, RouterModule } from "@angular/router";
 import { SwPush } from "@angular/service-worker";
 import { ConnectError } from "@bufbuild/connect";
 import { browserSupportsWebAuthn, browserSupportsWebAuthnAutofill, startAuthentication } from '@simplewebauthn/browser';
+import { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/typescript-types';
 import { AuthType, LoginResponse, RequiredMFAKind } from "@tierklinik-dobersberg/apis";
-import { first, firstValueFrom, from, switchMap } from "rxjs";
+import { first, firstValueFrom } from "rxjs";
 import { AUTH_SERVICE, NOTIFY_SERVICE } from "src/app/clients";
 import { TkdAvatarComponent } from "src/app/components/avatar";
 import { TkdButtonDirective } from "src/app/components/button";
@@ -70,6 +71,8 @@ export class LoginComponent implements OnInit {
   set display(s: States) {
     this._display = s
 
+    this.prepareWebAuthnLogin();
+
     this.router.navigate([], {
       queryParams: {
         s: this._display,
@@ -93,6 +96,32 @@ export class LoginComponent implements OnInit {
   webauthnSupport = browserSupportsWebAuthn();
   autofillSupported = false;
 
+  /**
+   * WebAuthn login options requested in advance.
+   *
+   * Safari (and thus every browser on iOS) only allows WebAuthn requests in
+   * direct response to a user gesture. Fetching the options from the server
+   * after the user tapped the button may lose that gesture, so the options
+   * are fetched as soon as the login step is displayed and the button calls
+   * WebAuthn directly.
+   *
+   * The server keeps a single login session per browser (login_session
+   * cookie), so there's always only one set of options which is used for both,
+   * passkey autofill and the button.
+   */
+  private webauthnOptions: PublicKeyCredentialRequestOptionsJSON | null = null;
+
+  /** The username the current webauthnOptions are prepared for ('' = discoverable login). */
+  private webauthnOptionsKey: string | null = null;
+
+  /** Serializes the requests for login options so the last response always matches the session cookie. */
+  private webauthnPrepareQueue: Promise<void> = Promise.resolve();
+
+  /** Whether the "login with your device" button can be used. */
+  passkeyLoginReady = false;
+
+  private initialized = false;
+
   trackLoggedInUsers: TrackByFunction<LoggedInUser> = (_, user) => user.id;
 
   private state = '';
@@ -106,6 +135,7 @@ export class LoginComponent implements OnInit {
         if (isValidState(s)) {
           this._display = s
 
+          this.prepareWebAuthnLogin();
           this.cdr.markForCheck();
         }
       })
@@ -127,53 +157,10 @@ export class LoginComponent implements OnInit {
       console.error(err)
     }
 
-    const justLoggedOut = this.currentRoute.snapshot.queryParamMap.has("logout");
-
-    try {
-      // only try webauthn login with discoveryble credentials if there was at least
-      // one user that logged in on this device.
-
-      if (this.autofillSupported && !justLoggedOut && this.loggedInUsers?.length > 0) {
-        const response: any = await firstValueFrom(this.http.post(`/webauthn/login/begin/`, {}, {
-          withCredentials: true
-        }));
-
-        const loginValue = await startAuthentication(response.publicKey!, false)
-
-        const loginResponse: any = await firstValueFrom(this.http.post(`/webauthn/login/finish`, loginValue, {
-          withCredentials: true,
-          params: {
-            redirect: this.currentRoute.snapshot.queryParamMap.get("redirect") || ''
-          }
-        }))
-
-        await this.profile.loadProfile();
-
-        const user = await firstValueFrom(this.profile.profile)
-        if (this.rememberMe) {
-          this.addLoggedInUser({
-            id: user!.user!.id,
-            displayName: user!.user!.displayName || user!.user!.username,
-            username: user!.user!.username,
-            avatarUrl: `/avatar/${user!.user!.id}`,
-            hasWebauthn: true
-          })
-        }
-
-        if (loginResponse.redirectTo) {
-          window.location.href = loginResponse.redirectTo;
-
-          return
-        }
-
-        await this.router.navigate(['/welcome'])
-      } else if (this.autofillSupported) {
-        this.autofillSupported = false;
-      }
-
-    } catch (err) {
-      console.error(err);
-    }
+    // From now on, prepare WebAuthn login options whenever the displayed step
+    // changes and offer passkeys via autofill if supported.
+    this.initialized = true;
+    this.prepareWebAuthnLogin();
   }
 
   chooseDifferentAccount() {
@@ -183,6 +170,116 @@ export class LoginComponent implements OnInit {
       this.display = 'username-input';
     } else {
       this.display = this.loggedInUsers.length > 0 ? 'user-select' : 'username-input';
+    }
+  }
+
+  /**
+   * Prepares WebAuthn login options for the currently displayed step and
+   * starts passkey autofill (conditional mediation) if the browser supports
+   * it. Autofill never logs in automatically, the user has to pick a passkey.
+   */
+  private prepareWebAuthnLogin() {
+    if (!this.initialized || !this.webauthnSupport) {
+      return;
+    }
+
+    let key: string;
+    switch (this.display) {
+      case 'user-select':
+      case 'username-input':
+        key = '';
+        break;
+      case 'password-input':
+        key = this.username;
+        break;
+      default:
+        // keep whatever is pending (e.g. while entering a TOTP code).
+        return;
+    }
+
+    if (key === this.webauthnOptionsKey) {
+      return;
+    }
+
+    this.webauthnOptionsKey = key;
+    this.webauthnOptions = null;
+    this.passkeyLoginReady = false;
+
+    this.webauthnPrepareQueue = this.webauthnPrepareQueue.then(async () => {
+      // skip if superseded while waiting for a previous request.
+      if (this.webauthnOptionsKey !== key) {
+        return;
+      }
+
+      let options: PublicKeyCredentialRequestOptionsJSON;
+      try {
+        const response: any = await firstValueFrom(this.http.post(`/webauthn/login/begin/${encodeURIComponent(key)}`, {}, {
+          withCredentials: true,
+        }));
+
+        options = response.publicKey;
+      } catch (err) {
+        // e.g. the user does not have any passkeys registered.
+        console.error('failed to prepare webauthn login', err);
+        return;
+      }
+
+      if (this.webauthnOptionsKey !== key) {
+        return;
+      }
+
+      this.webauthnOptions = options;
+      this.passkeyLoginReady = key !== '';
+      this.cdr.markForCheck();
+
+      if (this.autofillSupported) {
+        this.performWebAuthnLogin(options, true);
+      }
+    });
+  }
+
+  private async performWebAuthnLogin(options: PublicKeyCredentialRequestOptionsJSON, useBrowserAutofill: boolean) {
+    let finished = false;
+
+    try {
+      const creds = await startAuthentication(options, useBrowserAutofill);
+
+      // The server session is consumed by the finish request.
+      finished = true;
+
+      const result = await firstValueFrom(this.http.post<any>('/webauthn/login/finish', creds, {
+        withCredentials: true,
+        params: {
+          redirect: this.currentRoute.snapshot.queryParamMap.get("redirect") || ''
+        }
+      }));
+
+      await this.onLoginSuccess(result.redirectTo, true);
+    } catch (err: any) {
+      // Each new WebAuthn request aborts the pending one (e.g. autofill is
+      // aborted when the button is used). That's expected.
+      if (err?.name === 'AbortError') {
+        return;
+      }
+
+      console.error(err);
+
+      // Autofill failures without user interaction are only logged.
+      if (!useBrowserAutofill || finished) {
+        // HttpErrorResponse carries the plain-text error of the server in err.error
+        this.loginErrorMessage = typeof err?.error === 'string' && err.error
+          ? err.error
+          : (err?.message || String(err));
+      }
+
+      // Prepare new options for another attempt, unless an autofill request
+      // failed on its own (to avoid retrying in a loop).
+      if (!useBrowserAutofill || finished) {
+        this.webauthnOptionsKey = null;
+        this.prepareWebAuthnLogin();
+      }
+
+      this.cdr.markForCheck();
     }
   }
 
@@ -216,7 +313,7 @@ export class LoginComponent implements OnInit {
     localStorage.setItem("loggedInUsers", JSON.stringify(users));
   }
 
-  private async onLoginSuccess(redirectTo?: string) {
+  private async onLoginSuccess(redirectTo?: string, hasWebauthn?: boolean) {
     await this.profile.loadProfile();
 
     if (this.rememberMe) {
@@ -225,7 +322,8 @@ export class LoginComponent implements OnInit {
         id: profile!.user!.id,
         username: profile!.user!.username,
         displayName: profile?.user?.displayName || profile?.user?.username || '',
-        avatarUrl: `/avatar/${profile!.user!.id}`
+        avatarUrl: `/avatar/${profile!.user!.id}`,
+        hasWebauthn,
       })
     }
 
@@ -240,31 +338,13 @@ export class LoginComponent implements OnInit {
   }
 
   loginUsingWebAuthn() {
-    this.http.post('/webauthn/login/begin/' + this.username, {}, {
-      withCredentials: true,
-    })
-      .pipe(
-        switchMap((data: any) => {
-          return from(startAuthentication(data.publicKey!, this.autofillSupported));
-        }),
-        switchMap(creds => {
-          return this.http.post<any>('/webauthn/login/finish', creds, {
-            withCredentials: true,
-            params: {
-              redirect: this.currentRoute.snapshot.queryParamMap.get("redirect") || ''
-            }
-          })
-        }),
-      )
-      .subscribe({
-        next: async result => {
-          this.onLoginSuccess(result.redirectTo);
-        },
-        error: err => {
-          console.error(err);
-          this.loginErrorMessage = JSON.stringify(err);
-        }
-      })
+    // Must call WebAuthn synchronously from the click handler, see webauthnOptions.
+    if (!this.webauthnOptions) {
+      return;
+    }
+
+    this.loginErrorMessage = '';
+    this.performWebAuthnLogin(this.webauthnOptions, false);
   }
 
   async submit() {

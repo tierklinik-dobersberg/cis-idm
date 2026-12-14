@@ -55,7 +55,7 @@
                 <span class="flex-grow">{{ selectedUser.displayName }}</span>
             </div>
 
-            <button type="button" tkd-button="secondary" *ngIf="webauthnSupport && !autofillSupported" (click)="loginUsingWebAuthn()">Mit deinem Gerät anmelden</button>
+            <button type="button" tkd-button="secondary" *ngIf="passkeyLoginReady" (click)="loginUsingWebAuthn()">Mit deinem Gerät anmelden</button>
 
             <span class="-mb-2 text-sm">Passwort:</span>
             <input required placeholder="Password" autocomplete="current-password webauthn" class="tkd-input" type="password" autofocus

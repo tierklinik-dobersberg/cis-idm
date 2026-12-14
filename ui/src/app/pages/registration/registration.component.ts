@@ -5,6 +5,7 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ConnectError } from '@bufbuild/connect';
 import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
+import { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/typescript-types';
 import { L10nTranslateAsyncPipe } from 'angular-l10n';
 import { firstValueFrom } from 'rxjs';
 import { AUTH_SERVICE } from 'src/app/clients';
@@ -42,6 +43,17 @@ export class RegistrationComponent {
   token = '';
   errorMessage = '';
 
+  /**
+   * WebAuthn registration options of the account created in the first step.
+   *
+   * Safari (and thus every browser on iOS) only allows WebAuthn requests in
+   * direct response to a user gesture which may be lost while waiting for the
+   * server. Since requesting the options already creates the account, they
+   * cannot be fetched in advance. Instead, the first step creates the account
+   * and a second button calls WebAuthn directly.
+   */
+  passkeyOptions: PublicKeyCredentialCreationOptionsJSON | null = null;
+
   ngOnInit() {
     const params = this.currentRoute.snapshot.queryParamMap;
     this.token = params.get("token") || "";
@@ -50,24 +62,26 @@ export class RegistrationComponent {
   }
 
   async submit() {
+    // The account has already been created, only the passkey is missing.
+    if (this.passkeyOptions) {
+      return;
+    }
+
     if (!this.usePassword) {
+      this.errorMessage = '';
+
       try {
         const payload: any = await firstValueFrom(this.http.post(`/webauthn/registration/begin`, {
           username: this.username,
           token: this.token,
         }, { withCredentials: true}))
 
-        const response = await startRegistration(payload.publicKey)
-
-        await firstValueFrom(this.http.post(`/webauthn/registration/finish`, response, {
-          withCredentials: true
-        }))
-
+        this.passkeyOptions = payload.publicKey;
       } catch(err) {
-        this.errorMessage = JSON.stringify(err);
+        this.errorMessage = this.formatError(err);
       }
 
-      await this.router.navigate(['/login'])
+      this.cdr.markForCheck();
 
       return
     }
@@ -94,5 +108,50 @@ export class RegistrationComponent {
       this.errorMessage = connectErr.rawMessage;
       this.cdr.markForCheck();
     }
+  }
+
+  async createPasskey() {
+    // Must call WebAuthn synchronously from the click handler, see passkeyOptions.
+    const options = this.passkeyOptions;
+    if (!options) {
+      return;
+    }
+
+    this.errorMessage = '';
+
+    let response;
+    try {
+      response = await startRegistration(options);
+    } catch (err) {
+      // The server session is still valid so the user may try again.
+      this.errorMessage = this.formatError(err);
+      this.cdr.markForCheck();
+
+      return
+    }
+
+    try {
+      await firstValueFrom(this.http.post(`/webauthn/registration/finish`, response, {
+        withCredentials: true
+      }))
+    } catch (err) {
+      // The server session has been consumed, another attempt is not possible.
+      this.passkeyOptions = null;
+      this.errorMessage = this.formatError(err);
+      this.cdr.markForCheck();
+
+      return
+    }
+
+    await this.router.navigate(['/login'])
+  }
+
+  private formatError(err: any): string {
+    // HttpErrorResponse carries the plain-text error of the server in err.error
+    if (typeof err?.error === 'string' && err.error) {
+      return err.error;
+    }
+
+    return err?.message || String(err);
   }
 }

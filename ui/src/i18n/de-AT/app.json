@@ -139,7 +139,9 @@
     "chooseUserAndPassword": "Bitte wähle einen neuen Benutzernamen und ein Passwort: ",
     "failed": "Registrierung fehlgeschlagen: ",
     "usePasswordNotWebauthN": "Passwort anstatt der sicheren Passkeys verwenden.",
-    "useWebauthN": "Sichere Passkeys anstelle eines Passworts verwenden."
+    "useWebauthN": "Sichere Passkeys anstelle eines Passworts verwenden.",
+    "createPasskeyHint": "Dein Account wurde angelegt. Erstelle jetzt einen Passkey auf diesem Gerät, um die Registrierung abzuschließen.",
+    "createPasskey": "Passkey erstellen"
   },
 
   "common": {

@@ -45,15 +45,25 @@
           <pre class="text-xs font-normal">{{ errorMessage }}</pre>
         </span>
 
-        <button [disabled]="!loginForm.valid || password != passwordRepeat" type="submit" class="tkd-btn">
-          {{ usePassword ? 'Registrieren': 'Mit diesem Gerät registrieren' }}
-        </button>
-        <a class="text-sm" *ngIf="!usePassword" (click)="usePassword = true">
-          {{ 'registration.usePasswordNotWebauthN' | translateAsync }}
-        </a>
-        <a class="text-sm" *ngIf="usePassword" (click)="usePassword = false">
-          {{ 'registration.useWebauthN' | translateAsync }}
-        </a>
+        <ng-container *ngIf="!passkeyOptions; else createPasskeyStep">
+          <button [disabled]="!loginForm.valid || password != passwordRepeat" type="submit" class="tkd-btn">
+            {{ usePassword ? 'Registrieren': 'Mit diesem Gerät registrieren' }}
+          </button>
+          <a class="text-sm" *ngIf="!usePassword" (click)="usePassword = true">
+            {{ 'registration.usePasswordNotWebauthN' | translateAsync }}
+          </a>
+          <a class="text-sm" *ngIf="usePassword" (click)="usePassword = false">
+            {{ 'registration.useWebauthN' | translateAsync }}
+          </a>
+        </ng-container>
+
+        <ng-template #createPasskeyStep>
+          <span class="text-base">{{ 'registration.createPasskeyHint' | translateAsync }}</span>
+
+          <button type="button" class="tkd-btn" (click)="createPasskey()">
+            {{ 'registration.createPasskey' | translateAsync }}
+          </button>
+        </ng-template>
 
       </section>
     </content>
