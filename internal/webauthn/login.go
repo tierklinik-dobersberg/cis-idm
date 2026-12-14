@@ -29,7 +29,11 @@ func (svc *Service) BeginLoginHandler(w http.ResponseWriter, r *http.Request) {
 	if userNameOrEmail != "" {
 		user, err := svc.Datastore.GetUserByName(ctx, userNameOrEmail)
 		if err != nil {
-			response, err := svc.Datastore.GetUserByEMail(ctx, userNameOrEmail)
+			// Fall back to an e-mail lookup. Note that err must be assigned
+			// (not re-declared) here so the check below sees the result of
+			// the e-mail lookup.
+			var response repo.GetUserByEMailRow
+			response, err = svc.Datastore.GetUserByEMail(ctx, userNameOrEmail)
 
 			user = response.User
 
@@ -40,18 +44,18 @@ func (svc *Service) BeginLoginHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if err != nil {
+			http.Error(w, "user not found", http.StatusNotFound)
+
+			return
+		}
+
 		webauthnUser := repo.NewWebAuthnUser(
 			ctx,
 			log.L(ctx),
 			svc.Datastore,
 			user,
 		)
-
-		if err != nil {
-			http.Error(w, "user not found", http.StatusNotFound)
-
-			return
-		}
 
 		options, session, err = svc.web.BeginLogin(webauthnUser)
 		if err != nil {
