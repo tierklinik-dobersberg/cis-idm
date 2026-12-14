@@ -7,11 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
-	"time"
 
-	"github.com/bufbuild/protovalidate-go"
+	"buf.build/go/protovalidate"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery/consuldiscover"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery/wellknown"
@@ -21,7 +19,6 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/cache"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/common"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/config"
-	"github.com/tierklinik-dobersberg/cis-idm/internal/lifecycle"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/logging"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/mailer"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/policy"
@@ -29,10 +26,6 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/sms"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/tmpl"
 )
-
-// deregisterTimeout is the maximum time to wait for the service catalog when
-// deregistering during shutdown.
-const deregisterTimeout = 2 * time.Second
 
 func main() {
 	// ctx is cancelled when the process should terminate (e.g. docker stop).
@@ -89,7 +82,7 @@ func main() {
 		fatal("failed to get service catalog client", "error", err)
 	}
 
-	registration, err := lifecycle.Register(ctx, logger, catalog, discovery.ServiceInstance{
+	registration, err := discovery.Register(ctx, catalog, &discovery.ServiceInstance{
 		Name:    string(wellknown.IdmV1ServiceScope),
 		Address: cfg.Server.AdminListenAddr,
 	})
@@ -97,42 +90,22 @@ func main() {
 		logger.Error("failed to register service at catalog", "error", err)
 	}
 
-	// The servers run until serveCtx is cancelled. On shutdown, the instance is
+	// Serve until ctx is cancelled (SIGTERM). On shutdown, the instance is
 	// removed from the service catalog first so other services stop sending
 	// requests to it, then the servers complete in-flight requests.
-	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopServing()
+	serveErr := startServer(ctx, providers, func(ctx context.Context) {
+		logger.Info("shutting down")
 
-	var shutdownOnce sync.Once
-	beginShutdown := func() {
-		shutdownOnce.Do(func() {
-			if registration != nil {
-				deregisterCtx, cancel := context.WithTimeout(context.Background(), deregisterTimeout)
-				defer cancel()
-
-				if err := registration.Deregister(deregisterCtx); err != nil {
-					logger.Error("failed to deregister from service catalog", "error", err)
-				}
-			}
-
-			stopServing()
-		})
-	}
-
-	go func() {
-		select {
-		case <-ctx.Done():
-			logger.Info("received termination signal, shutting down")
-			beginShutdown()
-		case <-serveCtx.Done():
+		if registration == nil {
+			return
 		}
-	}()
 
-	// finally, start of the HTTP/2 servers. Blocks until they are shut down.
-	serveErr := startServer(serveCtx, providers)
-
-	// in case the servers stopped on their own
-	beginShutdown()
+		if err := registration.Deregister(ctx); err != nil {
+			logger.Error("failed to deregister from service catalog", "error", err)
+		} else {
+			logger.Info("deregistered from service catalog")
+		}
+	})
 
 	if err := db.Close(); err != nil {
 		logger.Error("failed to close database", "error", err)

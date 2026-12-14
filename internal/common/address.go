@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"buf.build/go/protovalidate"
 	"github.com/bufbuild/connect-go"
-	"github.com/bufbuild/protovalidate-go"
 	"github.com/gofrs/uuid"
 	idmv1 "github.com/tierklinik-dobersberg/apis/gen/go/tkd/idm/v1"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/repo"

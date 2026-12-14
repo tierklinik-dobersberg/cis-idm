@@ -77,14 +77,14 @@ func GetResolveRolePermissions(root *cli.Root) *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			role, err := root.ResolveRole(args[0])
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			res, err := root.Roles().ResolveRolePermissions(root.Context(), connect.NewRequest(&idmv1.ResolveRolePermissionsRequest{
 				RoleId: role.Id,
 			}))
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			root.Print(res.Msg)

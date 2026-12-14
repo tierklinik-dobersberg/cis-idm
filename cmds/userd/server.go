@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/bufbuild/connect-go"
 	idmv1 "github.com/tierklinik-dobersberg/apis/gen/go/tkd/idm/v1"
@@ -25,7 +24,6 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/app"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/config"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/jwt"
-	"github.com/tierklinik-dobersberg/cis-idm/internal/lifecycle"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/middleware"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/services/auth"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/services/notify"
@@ -112,7 +110,7 @@ func getExtraFilesHandler(path string) (http.Handler, error) {
 	return http.FileServer(http.Dir(path)), nil
 }
 
-func setupPublicServer(providers *app.Providers) (*lifecycle.Server, error) {
+func setupPublicServer(providers *app.Providers) (*server.Server, error) {
 	// prepare middlewares and interceptors
 	loggingInterceptor := log.NewLoggingInterceptor()
 	authInterceptor := middleware.NewAuthInterceptor(providers.ProtoRegistry)
@@ -254,7 +252,7 @@ func setupPublicServer(providers *app.Providers) (*lifecycle.Server, error) {
 
 	// finally, return a http.Server that uses h2c for HTTP/2 support and
 	// wrap the final handler in CORS and a JWT middleware.
-	return lifecycle.NewServer(
+	return server.CreateWithOptions(
 		providers.Config.Server.PublicListenAddr,
 
 		middleware.NewJWTMiddleware(providers.Config, providers.Datastore, mux, middleware.SkipTokenVerification),
@@ -263,7 +261,7 @@ func setupPublicServer(providers *app.Providers) (*lifecycle.Server, error) {
 	)
 }
 
-func setupAdminServer(providers *app.Providers) (*lifecycle.Server, error) {
+func setupAdminServer(providers *app.Providers) (*server.Server, error) {
 	// prepare middlewares and interceptors
 	loggingInterceptor := log.NewLoggingInterceptor()
 	validatorInterceptor := validator.NewInterceptor(providers.Validator)
@@ -324,7 +322,7 @@ func setupAdminServer(providers *app.Providers) (*lifecycle.Server, error) {
 
 	serveMux.Handle("/validate", auth.NewForwardAuthHandler(providers))
 
-	return lifecycle.NewServer(
+	return server.CreateWithOptions(
 		providers.Config.Server.AdminListenAddr,
 		middleware.NewJWTMiddleware(
 			providers.Config,
@@ -366,14 +364,10 @@ func setupAdminServer(providers *app.Providers) (*lifecycle.Server, error) {
 	)
 }
 
-// shutdownTimeout is the time in-flight requests have to complete during a
-// graceful shutdown. It must be well below the time a container runtime waits
-// before killing the process (10 seconds by default for docker).
-const shutdownTimeout = 5 * time.Second
-
 // startServer creates the public and admin servers and serves them until ctx
-// is cancelled. Afterwards the servers are shut down gracefully.
-func startServer(ctx context.Context, providers *app.Providers) error {
+// is cancelled. Afterwards beforeShutdown is called (e.g. to deregister from
+// the service catalog) and the servers are shut down gracefully.
+func startServer(ctx context.Context, providers *app.Providers, beforeShutdown func(context.Context)) error {
 	publicServer, err := setupPublicServer(providers)
 	if err != nil {
 		return fmt.Errorf("failed to create public server: %w", err)
@@ -385,11 +379,13 @@ func startServer(ctx context.Context, providers *app.Providers) error {
 	}
 
 	// Derive all request contexts from ctx so log.L(r.Context()) uses the
-	// configured logger (and thus the configured log level). The requests must
-	// not be cancelled when the shutdown starts so they can complete.
-	baseContext := func(net.Listener) context.Context { return context.WithoutCancel(ctx) }
+	// configured logger (and thus the configured log level). server.Serve
+	// makes sure requests are not cancelled when the shutdown starts.
+	baseContext := func(net.Listener) context.Context { return ctx }
 	publicServer.BaseContext = baseContext
 	adminServer.BaseContext = baseContext
 
-	return lifecycle.Serve(ctx, log.L(ctx), shutdownTimeout, publicServer, adminServer)
+	return server.ServeWithOptions(ctx, server.ServeOptions{
+		BeforeShutdown: beforeShutdown,
+	}, publicServer, adminServer)
 }

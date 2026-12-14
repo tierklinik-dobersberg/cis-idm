@@ -139,7 +139,7 @@ func GetListAPITokensCommand(root *cli.Root) *cobra.Command {
 				connect.NewRequest(new(idmv1.ListAPITokensRequest)),
 			)
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			root.Print(res.Msg)
@@ -161,7 +161,7 @@ func GetRevokeAPITokenCommand(root *cli.Root) *cobra.Command {
 			)
 
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			root.Print(res.Msg)

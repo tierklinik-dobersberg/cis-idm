@@ -106,14 +106,14 @@ func GetResolveUserPermissions(root *cli.Root) *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			user, err := root.ResolveUser(args[0])
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			res, err := root.Users().ResolveUserPermissions(root.Context(), connect.NewRequest(&idmv1.ResolveUserPermissionsRequest{
 				UserId: user.Id,
 			}))
 			if err != nil {
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			root.Print(res.Msg)

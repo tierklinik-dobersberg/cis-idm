@@ -30,10 +30,10 @@ func main() {
 						merr.Errors = append(merr.Errors, d)
 					}
 
-					logrus.Fatalf(merr.Error())
+					logrus.Fatal(merr.Error())
 				}
 
-				logrus.Fatalf(err.Error())
+				logrus.Fatal(err.Error())
 			}
 
 			root.Print(c)

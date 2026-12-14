@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { startServer } from '../lib/server.mjs';
 
 // Waiting for in-flight requests (HTTP/1.1 and h2c) is covered by the unit
-// tests in internal/lifecycle.
+// tests of pkg/server in github.com/tierklinik-dobersberg/apis.
 test('shuts down gracefully on SIGTERM', { timeout: 60_000 }, async () => {
   const server = await startServer({ name: 'shutdown' });
 
@@ -24,6 +24,7 @@ test('shuts down gracefully on SIGTERM', { timeout: 60_000 }, async () => {
   assert.ok(result.durationMs < 8_000, `shutdown took ${result.durationMs}ms`);
 
   const logs = server.logs();
-  assert.match(logs, /received termination signal, shutting down/);
-  assert.match(logs, /shutdown complete/);
+  assert.match(logs, /msg="shutting down"/);
+  assert.match(logs, /msg="servers shut down"/);
+  assert.match(logs, /msg="shutdown complete"/);
 });
