@@ -45,8 +45,8 @@ func AuthenticateRequest(cfg config.Config, ds *repo.Queries, req *http.Request)
 			return nil, err
 		}
 
-		// make sure that token is stil valid
-		if res.UserApiToken.ExpiresAt.Valid && res.UserApiToken.ExpiresAt.Time.After(time.Now()) {
+		// make sure that token is still valid
+		if res.UserApiToken.ExpiresAt.Valid && !res.UserApiToken.ExpiresAt.Time.After(time.Now()) {
 			return nil, ErrTokenExpired
 		}
 
