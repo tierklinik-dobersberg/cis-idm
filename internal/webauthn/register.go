@@ -213,7 +213,17 @@ func (svc *Service) FinishRegistrationHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	credID, err := uuid.NewV4()
+	if err != nil {
+		http.Error(w, "failed to generate credential id: "+err.Error(), http.StatusInternalServerError)
+
+		return
+	}
+
 	params := repo.AddWebauthnCredParams{
+		// The id is the primary key of the webauthn_creds table so it must
+		// be unique.
+		ID:           credID.String(),
 		UserID:       user.ID,
 		Cred:         string(blob),
 		ClientName:   ua.Name,
@@ -223,6 +233,7 @@ func (svc *Service) FinishRegistrationHandler(w http.ResponseWriter, r *http.Req
 	}
 
 	if err := svc.Datastore.AddWebauthnCred(ctx, params); err != nil {
+		log.L(ctx).Error("failed to store webauthn credential", "error", err)
 		http.Error(w, "failed to create credentials: "+err.Error(), http.StatusInternalServerError)
 
 		return

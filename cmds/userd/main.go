@@ -110,6 +110,13 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 
 	log.L(ctx).Info("successfully migrated database")
 
+	// Repair passkeys stored without id (see AssignMissingWebauthnCredIDs).
+	if n, err := datastore.AssignMissingWebauthnCredIDs(ctx); err != nil {
+		return nil, fmt.Errorf("failed to assign missing passkey ids: %w", err)
+	} else if n > 0 {
+		log.L(ctx).Info("assigned ids to passkeys stored without id", "count", n)
+	}
+
 	// Prepare the template engine used for notification templates.
 	tmplEngine, err := tmpl.New(datastore)
 	if err != nil {
