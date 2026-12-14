@@ -255,16 +255,7 @@ func setupPublicServer(providers *app.Providers) (*http.Server, error) {
 	return server.CreateWithOptions(
 		providers.Config.Server.PublicListenAddr,
 
-		middleware.NewJWTMiddleware(providers.Config, providers.Datastore, mux, func(r *http.Request) bool {
-			// Skip JWT token verification for the /validate endpoint as
-			// the ForwardAuthHanlder will take care of this on it's own due to special
-			// handling of rejected or expired tokens.
-			if r.URL.Path == "/validate" || strings.HasPrefix(r.URL.Path, "/webauthn") {
-				return true
-			}
-
-			return false
-		}),
+		middleware.NewJWTMiddleware(providers.Config, providers.Datastore, mux, middleware.SkipTokenVerification),
 
 		server.WithTrustedProxies(providers.Config.Server.TrustedNetworks),
 	)
@@ -366,16 +357,7 @@ func setupAdminServer(providers *app.Providers) (*http.Server, error) {
 
 				serveMux.ServeHTTP(w, r)
 			}),
-			func(r *http.Request) bool {
-				// Skip JWT token verification for the /validate endpoint as
-				// the ForwardAuthHandler will take care of this on it's own due to special
-				// handling of rejected or expired tokens.
-				if r.URL.Path == "/validate" || strings.HasPrefix(r.URL.Path, "/webauthn") {
-					return true
-				}
-
-				return false
-			},
+			middleware.SkipTokenVerification,
 		),
 
 		server.WithTrustedProxies(providers.Config.Server.TrustedNetworks),
