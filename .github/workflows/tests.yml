@@ -1,0 +1,88 @@
+name: tests
+
+on:
+  push:
+    branches:
+      - "main"
+    paths-ignore:
+      - "docs/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # read access to the private @tierklinik-dobersberg npm packages
+  packages: read
+
+jobs:
+  unit:
+    name: Go unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./internal/...
+
+      - name: Test
+        # cmds/ embed the built web UI, see the e2e job
+        run: go test ./internal/...
+
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            ui/package-lock.json
+            e2e/package-lock.json
+
+      - name: Build web UI
+        working-directory: ui
+        env:
+          # referenced by ui/.npmrc
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build userd
+        run: e2e/build-userd.sh
+
+      - name: Install e2e dependencies
+        working-directory: e2e
+        run: npm ci
+
+      - name: Run e2e tests
+        working-directory: e2e
+        env:
+          # Google Chrome is pre-installed on the GitHub-hosted Ubuntu runners
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm test
+
+      - name: Upload screenshots and logs of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: e2e/.artifacts/
+          if-no-files-found: ignore
