@@ -89,6 +89,10 @@ func (svc *Service) ListUsers(ctx context.Context, req *connect.Request[idmv1.Li
 		profileProto, err := svc.GetUserProfileProto(ctx, usr)
 		if err != nil {
 			log.L(ctx).Error("failed to get user profile", "userId", usr.ID, "error", err)
+
+			// GetUserProfileProto returns a nil profile on error, so skip the user
+			// instead of dereferencing nil or adding nil to the response.
+			continue
 		}
 
 		if len(req.Msg.FilterByRoles) > 0 {
