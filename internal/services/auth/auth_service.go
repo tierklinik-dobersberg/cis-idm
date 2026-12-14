@@ -221,9 +221,22 @@ func (svc *AuthService) Login(ctx context.Context, req *connect.Request[idmv1.Lo
 		return nil, err
 	} else {
 		response.Token = token
+		response.ExpiresAt = svc.accessTokenExpiry(token)
 	}
 
 	return resp, nil
+}
+
+// accessTokenExpiry returns the expiry time of an access token issued by
+// AddAccessToken. Clients use it to refresh the access token before it
+// expires.
+func (svc *AuthService) accessTokenExpiry(token string) *timestamppb.Timestamp {
+	claims, err := jwt.ParseAndVerify([]byte(svc.Config.JWT.Secret), token)
+	if err != nil || claims.ExpiresAt == 0 {
+		return nil
+	}
+
+	return timestamppb.New(time.Unix(claims.ExpiresAt, 0))
 }
 
 func (svc *AuthService) Logout(ctx context.Context, req *connect.Request[idmv1.LogoutRequest]) (*connect.Response[idmv1.LogoutResponse], error) {
@@ -321,6 +334,7 @@ func (svc *AuthService) RefreshToken(ctx context.Context, req *connect.Request[i
 	}
 
 	tokenResponse.Token = token
+	tokenResponse.ExpiresAt = svc.accessTokenExpiry(token)
 
 	return resp, nil
 }
@@ -512,6 +526,7 @@ func (svc *AuthService) RegisterUser(ctx context.Context, req *connect.Request[i
 	}
 
 	tokenResponse.Token = token
+	tokenResponse.ExpiresAt = svc.accessTokenExpiry(token)
 
 	return resp, nil
 }
