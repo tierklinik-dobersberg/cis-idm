@@ -67,7 +67,8 @@ func NewSubjectInput(ctx context.Context, ds Store, permissionResolver permissio
 
 	var roles []repo.Role
 	if tokenKind == jwt.LoginKindAPI {
-		roles, err = ds.GetRolesForToken(ctx, tokenID)
+		// API tokens must never grant roles the user does not (or no longer) have.
+		roles, err = repo.GetEffectiveTokenRoles(ctx, ds, tokenID, userID)
 	} else {
 		roles, err = ds.GetRolesForUser(ctx, userID)
 	}

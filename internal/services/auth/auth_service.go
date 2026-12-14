@@ -338,7 +338,7 @@ func (svc *AuthService) Introspect(ctx context.Context, req *connect.Request[idm
 
 	var profile *idmv1.Profile
 	if claims.AppMetadata != nil && claims.AppMetadata.LoginKind == jwt.LoginKindAPI {
-		roles, err := svc.Datastore.GetRolesForToken(ctx, claims.ID)
+		roles, err := repo.GetEffectiveTokenRoles(ctx, svc.Datastore, claims.ID, user.ID)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get token roles")
 		}

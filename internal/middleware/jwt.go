@@ -50,13 +50,14 @@ func AuthenticateRequest(cfg config.Config, ds *repo.Queries, req *http.Request)
 			return nil, ErrTokenExpired
 		}
 
-		userRoles, err := ds.GetRolesForUser(ctx, res.User.ID)
+		// Only grant the roles assigned to the token that the user still has.
+		tokenRoles, err := repo.GetEffectiveTokenRoles(ctx, ds, res.UserApiToken.ID, res.User.ID)
 		if err != nil {
-			return nil, fmt.Errorf("failed to query user roles: %w", err)
+			return nil, fmt.Errorf("failed to query API token roles: %w", err)
 		}
 
-		roleIds := make([]string, len(userRoles))
-		for rIdx, r := range userRoles {
+		roleIds := make([]string, len(tokenRoles))
+		for rIdx, r := range tokenRoles {
 			roleIds[rIdx] = r.ID
 		}
 
