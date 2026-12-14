@@ -1,4 +1,6 @@
-import { APP_INITIALIZER, NgModule, isDevMode } from '@angular/core';
+import { registerLocaleData } from '@angular/common';
+import localeDeAt from '@angular/common/locales/de-AT';
+import { APP_INITIALIZER, LOCALE_ID, NgModule, isDevMode } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { OverlayModule } from '@angular/cdk/overlay';
@@ -42,6 +44,10 @@ const loadConfigFactory = (client: HttpClient) => {
     );
 };
 
+// Locale data for Angular's pipes (date, number, ...). Must match the
+// language configured for angular-l10n in l10n-config.ts.
+registerLocaleData(localeDeAt);
+
 @NgModule({
   declarations: [AppComponent, NavigationComponent],
   imports: [
@@ -64,6 +70,7 @@ const loadConfigFactory = (client: HttpClient) => {
     }),
   ],
   providers: [
+    { provide: LOCALE_ID, useValue: 'de-AT' },
     {
       provide: APP_INITIALIZER,
       multi: true,

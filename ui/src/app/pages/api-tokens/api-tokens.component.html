@@ -87,12 +87,12 @@
               <span class="font-semibold">{{ token.description }}</span>
               <span class="font-mono text-xs">{{ token.redactedToken }}…</span>
               <span class="text-xs">
-                {{ 'apiTokens.list.createdAt' | translateAsync }}: {{ token.createdAt?.toDate() | date:'dd.MM.yyyy, HH:mm' }}
+                {{ 'apiTokens.list.createdAt' | translateAsync }}: {{ token.createdAt?.toDate() | date:'short' }}
                 |
                 <ng-container *ngIf="token.expires; else neverExpires">
                   <span [class.text-red-500]="isExpired(token)">
                     {{ (isExpired(token) ? 'apiTokens.list.expired' : 'apiTokens.list.expires') | translateAsync }}:
-                    {{ token.expires.toDate() | date:'dd.MM.yyyy, HH:mm' }}
+                    {{ token.expires.toDate() | date:'short' }}
                   </span>
                 </ng-container>
                 <ng-template #neverExpires>{{ 'apiTokens.list.neverExpires' | translateAsync }}</ng-template>
