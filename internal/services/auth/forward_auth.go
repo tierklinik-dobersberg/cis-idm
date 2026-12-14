@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/rs/cors"
 	"github.com/tierklinik-dobersberg/apis/pkg/log"
 	"github.com/tierklinik-dobersberg/apis/pkg/server"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/app"
@@ -18,6 +19,12 @@ import (
 )
 
 func NewForwardAuthHandler(providers *app.Providers) http.Handler {
+	// Used to check the origin of denied requests, see allowDeniedResponseForOrigin.
+	corsChecker := cors.New(cors.Options{
+		AllowedOrigins:   providers.Config.CORSAllowedOrigins(),
+		AllowCredentials: true,
+	})
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
@@ -114,6 +121,7 @@ func NewForwardAuthHandler(providers *app.Providers) http.Handler {
 		if err := providers.PolicyEngine.QueryOne(ctx, query, input, &result); err != nil {
 			l.Error("failed to evaluate rego policies; request will be denied", "error", err)
 
+			allowDeniedResponseForOrigin(w, r, corsChecker)
 			handleRedirect(w, r, "", "")
 
 			return
@@ -147,6 +155,8 @@ func NewForwardAuthHandler(providers *app.Providers) http.Handler {
 			}
 
 			l.Info("request has been denied by policy")
+
+			allowDeniedResponseForOrigin(w, r, corsChecker)
 
 			switch {
 			// If a status code has been assigned than we directly reply with
@@ -246,6 +256,38 @@ func NewForwardAuthHandler(providers *app.Providers) http.Handler {
 	})
 }
 
+// allowDeniedResponseForOrigin adds CORS headers to the response of a denied
+// cross-origin request if the origin is allowed.
+//
+// The reverse proxy returns the response of a denied request to the client
+// as is, the requested service (which would normally add the CORS headers) is
+// never reached. Without CORS headers the browser does not expose the
+// response so web applications can't tell that their access token expired
+// and needs to be refreshed.
+func allowDeniedResponseForOrigin(w http.ResponseWriter, r *http.Request, checker *cors.Cors) {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return
+	}
+
+	w.Header().Add("Vary", "Origin")
+
+	if !checker.OriginAllowed(r) {
+		return
+	}
+
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+}
+
+// handleRedirect replies to a denied request: browsers navigating to a page
+// (Accept: text/html) are redirected to baseUrl (the login or refresh page),
+// other requests (e.g. XHR/fetch from web applications) receive
+// 401 Unauthorized with the redirect location in a JSON body so the client can
+// refresh the access token or redirect the user itself.
+//
+// If no baseUrl or url is set, the request was denied even though it was
+// authenticated and 403 Forbidden is returned.
 func handleRedirect(w http.ResponseWriter, r *http.Request, baseUrl string, url string) {
 	if url == "" || baseUrl == "" {
 		http.Error(w, "not allowed", http.StatusForbidden)
@@ -266,6 +308,11 @@ func handleRedirect(w http.ResponseWriter, r *http.Request, baseUrl string, url 
 		"location": targetUrl,
 	})
 
-	w.WriteHeader(http.StatusForbidden)
+	// The request is not authenticated (no, an expired or an invalid token),
+	// report it as such (Unauthenticated for connect clients) so clients
+	// refresh their access token. 403 is reserved for authenticated requests
+	// that are denied.
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
 	w.Write(blob)
 }

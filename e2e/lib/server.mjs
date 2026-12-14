@@ -30,7 +30,7 @@ async function freePort() {
   });
 }
 
-function config({ dir, publicPort, adminPort, registration }) {
+function config({ dir, publicPort, adminPort, registration, accessTokenTTL }) {
   return `
 log_level    = "debug"
 database_url = "file:${join(dir, 'idm.db')}"
@@ -45,6 +45,7 @@ server {
 
 jwt {
   secret = "e2e-test-secret-not-for-production"
+${accessTokenTTL ? `  access_token_ttl = "${accessTokenTTL}"` : ''}
 }
 
 ui {
@@ -54,6 +55,20 @@ ui {
 
 policies {
   debug = false
+
+  // only superusers are allowed to access other services via forward-auth
+  policy "superuser" {
+    content = <<EOT
+    package cisidm.forward_auth
+    import future.keywords.in
+
+    allow {
+      input.subject
+      some role in input.subject.roles
+      role.ID = "idm_superuser"
+    }
+    EOT
+  }
 }
 
 forward_auth {
@@ -69,14 +84,14 @@ role "${TEST_ROLE.id}" {
 /**
  * Starts cisidm and waits until it serves requests.
  *
- * @param {{ name: string, registration?: 'public' | 'disabled' | 'token' }} opts
+ * @param {{ name: string, registration?: 'public' | 'disabled' | 'token', accessTokenTTL?: string }} opts
  */
-export async function startServer({ name, registration = 'public' }) {
+export async function startServer({ name, registration = 'public', accessTokenTTL }) {
   const dir = await mkdtemp(join(tmpdir(), `cisidm-e2e-${name}-`));
   const [publicPort, adminPort] = [await freePort(), await freePort()];
 
   const configFile = join(dir, 'config.hcl');
-  await writeFile(configFile, config({ dir, publicPort, adminPort, registration }));
+  await writeFile(configFile, config({ dir, publicPort, adminPort, registration, accessTokenTTL }));
 
   const logs = [];
 

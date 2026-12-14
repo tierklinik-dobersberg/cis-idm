@@ -186,11 +186,7 @@ func setupPublicServer(providers *app.Providers) (*server.Server, error) {
 
 	// Setup CORS middleware
 	corsOpts := cors.Config{
-		AllowedOrigins: append([]string{
-			providers.Config.UserInterface.PublicURL,
-			fmt.Sprintf("http://%s", providers.Config.Server.Domain),
-			fmt.Sprintf("https://%s", providers.Config.Server.Domain),
-		}, providers.Config.Server.AllowedOrigins...),
+		AllowedOrigins:   providers.Config.CORSAllowedOrigins(),
 		AllowCredentials: true,
 	}
 

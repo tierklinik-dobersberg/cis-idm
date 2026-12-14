@@ -292,6 +292,17 @@ type Config struct {
 	permissionTree permission.Resolver
 }
 
+// CORSAllowedOrigins returns the origins allowed to send cross-origin
+// requests: the public URL of the user interface, http(s)://{{ Domain }} and
+// the configured server.allowed_origins.
+func (cfg *Config) CORSAllowedOrigins() []string {
+	return append([]string{
+		cfg.UserInterface.PublicURL,
+		fmt.Sprintf("http://%s", cfg.Server.Domain),
+		fmt.Sprintf("https://%s", cfg.Server.Domain),
+	}, cfg.Server.AllowedOrigins...)
+}
+
 func (cfg *Config) AccessTTL() time.Duration {
 	return cfg.JWT.accessTokenTTL
 }
