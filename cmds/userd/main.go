@@ -6,6 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/bufbuild/protovalidate-go"
 	"github.com/tierklinik-dobersberg/apis/pkg/discovery"
@@ -17,6 +21,7 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/cache"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/common"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/config"
+	"github.com/tierklinik-dobersberg/cis-idm/internal/lifecycle"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/logging"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/mailer"
 	"github.com/tierklinik-dobersberg/cis-idm/internal/policy"
@@ -25,8 +30,13 @@ import (
 	"github.com/tierklinik-dobersberg/cis-idm/internal/tmpl"
 )
 
+// deregisterTimeout is the maximum time to wait for the service catalog when
+// deregistering during shutdown.
+const deregisterTimeout = 2 * time.Second
+
 func main() {
-	ctx, cancel := context.WithCancel(context.Background())
+	// ctx is cancelled when the process should terminate (e.g. docker stop).
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
 
 	// fatal logs msg using the default logger and exits. cancel is called
@@ -63,7 +73,7 @@ func main() {
 	logger.Info("successfully loaded configuration", "path", configFilePath, "logLevel", level.String())
 
 	// prepare all application providers.
-	providers, err := setupAppProviders(ctx, *cfg)
+	providers, db, err := setupAppProviders(ctx, *cfg)
 	if err != nil {
 		fatal("failed to setup application providers", "error", err)
 	}
@@ -79,23 +89,68 @@ func main() {
 		fatal("failed to get service catalog client", "error", err)
 	}
 
-	if err := discovery.Register(ctx, catalog, &discovery.ServiceInstance{
+	registration, err := lifecycle.Register(ctx, logger, catalog, discovery.ServiceInstance{
 		Name:    string(wellknown.IdmV1ServiceScope),
 		Address: cfg.Server.AdminListenAddr,
-	}); err != nil {
+	})
+	if err != nil {
 		logger.Error("failed to register service at catalog", "error", err)
 	}
 
-	// finally, start of the HTTP/2 servers...
-	if err := startServer(ctx, providers); err != nil {
-		fatal("failed to start server", "error", err)
+	// The servers run until serveCtx is cancelled. On shutdown, the instance is
+	// removed from the service catalog first so other services stop sending
+	// requests to it, then the servers complete in-flight requests.
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+
+	var shutdownOnce sync.Once
+	beginShutdown := func() {
+		shutdownOnce.Do(func() {
+			if registration != nil {
+				deregisterCtx, cancel := context.WithTimeout(context.Background(), deregisterTimeout)
+				defer cancel()
+
+				if err := registration.Deregister(deregisterCtx); err != nil {
+					logger.Error("failed to deregister from service catalog", "error", err)
+				}
+			}
+
+			stopServing()
+		})
 	}
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			logger.Info("received termination signal, shutting down")
+			beginShutdown()
+		case <-serveCtx.Done():
+		}
+	}()
+
+	// finally, start of the HTTP/2 servers. Blocks until they are shut down.
+	serveErr := startServer(serveCtx, providers)
+
+	// in case the servers stopped on their own
+	beginShutdown()
+
+	if err := db.Close(); err != nil {
+		logger.Error("failed to close database", "error", err)
+	}
+
+	if serveErr != nil {
+		fatal("failed to serve", "error", serveErr)
+	}
+
+	logger.Info("shutdown complete")
 }
 
-func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, error) {
+// setupAppProviders opens the database and prepares all application providers.
+// The returned database must be closed by the caller.
+func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, *sql.DB, error) {
 	db, err := sql.Open("sqlite3_extended", cfg.DatabaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open database at %q: %q", cfg.DatabaseURL, err)
+		return nil, nil, fmt.Errorf("failed to open database at %q: %q", cfg.DatabaseURL, err)
 	}
 
 	// connect to rqlite
@@ -105,14 +160,14 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 	if n, err := repo.Migrate(ctx, db); err == nil {
 		log.L(ctx).Info("successfully applied migrations", "count", n)
 	} else {
-		return nil, fmt.Errorf("failed to migrate database: %w", err)
+		return nil, nil, fmt.Errorf("failed to migrate database: %w", err)
 	}
 
 	log.L(ctx).Info("successfully migrated database")
 
 	// Repair passkeys stored without id (see AssignMissingWebauthnCredIDs).
 	if n, err := datastore.AssignMissingWebauthnCredIDs(ctx); err != nil {
-		return nil, fmt.Errorf("failed to assign missing passkey ids: %w", err)
+		return nil, nil, fmt.Errorf("failed to assign missing passkey ids: %w", err)
 	} else if n > 0 {
 		log.L(ctx).Info("assigned ids to passkeys stored without id", "count", n)
 	}
@@ -120,19 +175,19 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 	// Prepare the template engine used for notification templates.
 	tmplEngine, err := tmpl.New(datastore)
 	if err != nil {
-		return nil, fmt.Errorf("failed to prepare template engine: %w", err)
+		return nil, nil, fmt.Errorf("failed to prepare template engine: %w", err)
 	}
 
 	// Prepare the proto registry used for reflection operations.
 	reg, err := getProtoRegistry()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create proto registry: %w", err)
+		return nil, nil, fmt.Errorf("failed to create proto registry: %w", err)
 	}
 
 	// Prepare a new validator used to validate incoming requests.
 	validator, err := protovalidate.New()
 	if err != nil {
-		return nil, fmt.Errorf("failed to create protovalidate.Validator: %w", err)
+		return nil, nil, fmt.Errorf("failed to create protovalidate.Validator: %w", err)
 	}
 
 	// prepare a new Twilio SMS provider.
@@ -144,7 +199,7 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 			AccessToken: cfg.Twilio.AccessToken,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to setup sms provider: %w", err)
+			return nil, nil, fmt.Errorf("failed to setup sms provider: %w", err)
 		}
 	} else {
 		smsProvider = sms.NewNoopProvider()
@@ -163,7 +218,7 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 			UseSSL:        cfg.MailConfig.UseSSL,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to setup mail provider: %w", err)
+			return nil, nil, fmt.Errorf("failed to setup mail provider: %w", err)
 		}
 	} else {
 		mailSender = new(mailer.NoOpMailer)
@@ -185,7 +240,7 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 	// prepare rego policy engine
 	engine, err := policy.NewEngine(ctx, cfg.PolicyConfig.Directories, options...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to prepare policy engine: %w", err)
+		return nil, nil, fmt.Errorf("failed to prepare policy engine: %w", err)
 	}
 
 	providers := &app.Providers{
@@ -201,5 +256,5 @@ func setupAppProviders(ctx context.Context, cfg config.Config) (*app.Providers, 
 		PolicyEngine:   engine,
 	}
 
-	return providers, nil
+	return providers, db, nil
 }

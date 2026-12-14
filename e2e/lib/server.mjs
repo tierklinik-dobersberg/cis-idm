@@ -89,7 +89,7 @@ export async function startServer({ name, registration = 'public' }) {
   proc.stderr.on('data', d => logs.push(d));
 
   let exited = false;
-  const exitPromise = new Promise(res => proc.on('exit', code => { exited = true; res(code); }));
+  const exitPromise = new Promise(res => proc.on('exit', (code, signal) => { exited = true; res({ code, signal }); }));
 
   const server = {
     baseURL: `http://localhost:${publicPort}`,
@@ -135,14 +135,20 @@ export async function startServer({ name, registration = 'public' }) {
       return file;
     },
 
+    /**
+     * Stops the server like docker does: SIGTERM, then SIGKILL after 10 seconds.
+     *
+     * @returns {Promise<{ code: number | null, signal: string | null, durationMs: number }>}
+     */
     async stop() {
-      if (exited) {
-        return;
+      const start = Date.now();
+      if (!exited) {
+        proc.kill('SIGTERM');
       }
-      proc.kill('SIGTERM');
       const timeout = setTimeout(() => proc.kill('SIGKILL'), 10_000);
-      await exitPromise;
+      const result = await exitPromise;
       clearTimeout(timeout);
+      return { ...result, durationMs: Date.now() - start };
     },
   };
 
