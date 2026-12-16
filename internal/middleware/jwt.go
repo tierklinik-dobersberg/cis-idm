@@ -198,6 +198,10 @@ func NewJWTMiddleware(cfg config.Config, repo *repo.Queries, next http.Handler, 
 		// still logged at debug level below.
 		if err != nil && !errors.Is(err, ErrNoToken) {
 			l.Error("failed to authenticate request", "error", err)
+
+			// Keep the error so methods that require authentication can
+			// report why the token was not accepted.
+			r = r.WithContext(ContextWithAuthError(r.Context(), err))
 		}
 
 		if claims != nil {
